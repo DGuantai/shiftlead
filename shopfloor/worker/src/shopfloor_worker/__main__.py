@@ -29,8 +29,9 @@ async def run(settings: WorkerSettings) -> None:
     await pool.open(wait=False)
     POOL_STATS.attach(pool)
     redis = create_redis(settings.redis_url)
-    # hostname-pid: a restarted process is a new consumer, and the old one's
-    # pending entries are reclaimed rather than silently resumed (ADR-0002).
+    # hostname-pid: no two live processes share a consumer name. A restarted
+    # container reuses its name, which is harmless: we only read '>' (new
+    # entries), so old pending entries are reclaimed by XAUTOCLAIM (ADR-0002).
     consumer = Consumer(
         settings, redis, PostgresOrderStore(pool), f"{socket.gethostname()}-{os.getpid()}"
     )
