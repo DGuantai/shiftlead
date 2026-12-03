@@ -31,7 +31,7 @@ blocker when that happens.
 | A. SQLAlchemy ORM + Alembic | Familiar to many; autogenerate migrations; rich ecosystem | Queries are generated, so the guarded `UPDATE … WHERE status IN (…)` that correctness depends on is one abstraction away; autogenerate needs review anyway; heavy for two tables |
 | B. Alembic without the ORM | Mature migration runner with history and branching | Python migration files for SQL-only changes; branching we do not need; still a framework to learn for a forward-only, linear history |
 | C. Migrations run at app startup | No extra service; always in sync | **Races between replicas** starting together; a failing migration becomes a crash loop in every replica, burying the real error in restart noise; the app needs DDL privileges at runtime |
-| D. **Plain-SQL files applied by a one-shot `migrate` service** | Linear, reviewable SQL; one process applies migrations under a lock; app runs without DDL privileges; failure is a single failed job, easy to read | We maintain a ~100-line runner; no autogenerate; no down-migrations |
+| D. **Plain-SQL files applied by a one-shot `migrate` service** | Linear, reviewable SQL; one process applies migrations under a lock; app runs without DDL privileges; failure is a single failed job, easy to read | We maintain a small runner; no autogenerate; no down-migrations |
 
 ## Decision
 
@@ -90,7 +90,7 @@ fixed by a new migration.
 
 | Consequence | Mitigation |
 |---|---|
-| We own a small migration runner | Kept under ~120 lines, unit tested for ordering and checksum logic; idempotency checked by running it twice |
+| We own a small migration runner | Kept to one module (about 140 lines with docstrings), unit tested for ordering and checksum logic; idempotency checked by running it twice |
 | No down-migrations | Expand/contract policy above; code rollback, not schema rollback |
 | Explicit SQL means more boilerplate than an ORM | Two tables; queries centralised per module |
 | Pool exhaustion presents as latency, then 503s | `db.pool.timeout` event, pool metrics, runbook "DB connection exhaustion" |

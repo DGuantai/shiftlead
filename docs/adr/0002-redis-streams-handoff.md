@@ -47,8 +47,12 @@ Use Redis Streams.
   entries written before the group existed are still processed.
 - **Entry fields:** `order_id` (UUID), `enqueued_at` (epoch milliseconds), and `traceparent` when
   the API request carried one.
-- **Consumers** are named `<hostname>-<pid>`, so a restarted process is a new consumer and its
-  predecessor's pending entries are reclaimed, not silently resumed.
+- **Consumers** are named `<hostname>-<pid>`, so two processes never share a name. A *new*
+  container is a new consumer. A *restarted* container keeps its hostname and runs as pid 1, so
+  it reuses its old name; that is harmless, because reads use `>` (new entries only): the
+  predecessor's pending entries are never resumed by reading, only reclaimed by `XAUTOCLAIM`
+  once idle, exactly like a dead consumer's. Consumers of processes that died without a clean
+  shutdown stay listed in `XINFO CONSUMERS` with no pending entries; they are noise, not load.
 - **Reading:** `XREADGROUP GROUP fulfilment <consumer> COUNT WORKER_BATCH_SIZE BLOCK 2000
   STREAMS orders >`. Messages in a batch are processed concurrently, each acked on its own.
 - **Idempotent processing.** Every state change is guarded:

@@ -118,7 +118,7 @@ Failure modes we design against:
 | Consequence | Mitigation |
 |---|---|
 | Fail-fast can take a whole service down on a bad deploy | That is the point: it is visible and fast to roll back (runbook "deploy rollback"); a silent misbehaviour is worse |
-| JSON logs are hard to read raw | `make logs` pipes through `jq` where available |
+| JSON logs are hard to read raw | Runbooks give `jq` filters for the common questions (by `event`, by `order_id`, non-info only). `make logs` stays raw: Postgres and Redis lines are not JSON, and a filter that breaks on them is worse than none |
 | Without tracing, causality across api → Redis → worker is reconstructed by hand | `order_id` everywhere; `traceparent` carried in stream entries; revisit trigger below |
 | Two worker replicas both export queue gauges | Queue gauges describe shared state; aggregate with `max` not `sum` (README) |
 | `CACHE_MAX_ITEMS=0` can grow memory without bound | Default 1000; `product_cache_items` gauge; `mem_limit`; config review owns the risk |
