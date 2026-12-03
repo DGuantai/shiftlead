@@ -1,0 +1,93 @@
+name: shopfloor-ci
+
+# Path-filtered per ADR-0001: only Shopfloor changes (and this file) run it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "shopfloor/**"
+      - "Makefile"
+      - ".github/workflows/shopfloor-ci.yml"
+  pull_request:
+    paths:
+      - "shopfloor/**"
+      - "Makefile"
+      - ".github/workflows/shopfloor-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shopfloor-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.13.12"
+
+jobs:
+  checks:
+    name: lint, typecheck, unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: shopfloor/uv.lock
+
+      - name: Install dependencies
+        working-directory: shopfloor
+        run: uv sync --frozen
+
+      - name: Lint (ruff)
+        run: make lint
+
+      - name: Typecheck (mypy --strict)
+        run: make typecheck
+
+      - name: Unit tests
+        run: make test
+
+  build-and-integration:
+    name: image build, integration tests
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: shopfloor/uv.lock
+
+      - name: Install dependencies
+        working-directory: shopfloor
+        run: uv sync --frozen
+
+      - name: Local env file
+        run: make env
+
+      - name: Build images
+        run: make build
+
+      - name: Start stack
+        run: make up
+
+      - name: Migrations are idempotent
+        run: make migrate
+
+      - name: Integration tests
+        run: make test-integration
+
+      - name: Stack logs
+        if: failure()
+        run: docker compose --project-directory shopfloor -f shopfloor/compose.yaml logs --no-color --tail=300
+
+      - name: Stop stack
+        if: always()
+        run: make down
