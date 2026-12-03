@@ -1,0 +1,13 @@
+[project]
+name = "shopfloor-worker"
+version = "0.1.0"
+description = "Shopfloor fulfilment worker"
+requires-python = "==3.12.*"
+dependencies = ["shopfloor-common"]
+
+[tool.uv.sources]
+shopfloor-common = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
