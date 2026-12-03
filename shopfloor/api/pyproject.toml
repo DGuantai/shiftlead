@@ -1,0 +1,17 @@
+[project]
+name = "shopfloor-api"
+version = "0.1.0"
+description = "Shopfloor order API"
+requires-python = "==3.12.*"
+dependencies = [
+    "shopfloor-common",
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+]
+
+[tool.uv.sources]
+shopfloor-common = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
