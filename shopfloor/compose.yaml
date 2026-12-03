@@ -1,0 +1,146 @@
+# Shopfloor local stack (ADR-0001). api and worker reach Postgres and Redis
+# only through Toxiproxy (ADR-0005); migrate and test harnesses go direct.
+name: shopfloor
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql://shopfloor:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in shopfloor/.env}@toxiproxy:15432/shopfloor
+  REDIS_URL: redis://toxiproxy:16379/0
+  DB_POOL_MIN: ${DB_POOL_MIN:-2}
+  DB_POOL_MAX: ${DB_POOL_MAX:-10}
+  STREAM_MAXLEN: ${STREAM_MAXLEN:-100000}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  SERVICE_VERSION: ${SERVICE_VERSION:-0.1.0}
+  ENVIRONMENT: ${ENVIRONMENT:-local}
+
+x-app-depends: &app-depends
+  migrate:
+    condition: service_completed_successfully
+  toxiproxy:
+    condition: service_healthy
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: shopfloor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in shopfloor/.env}
+      POSTGRES_DB: shopfloor
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shopfloor -d shopfloor"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7.4-alpine
+    # AOF, fsync every second: a restart loses at most ~1 s of writes (ADR-0002).
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redisdata:/data
+    ports:
+      - "127.0.0.1:56379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes:
+      - ./toxiproxy/toxiproxy.json:/config/toxiproxy.json:ro
+    ports:
+      - "127.0.0.1:8474:8474"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # One-shot job. Runs from the api image (built by the api service) so the
+  # migrations shipped are the ones the api was built with.
+  migrate:
+    image: shopfloor-api:${SERVICE_VERSION:-0.1.0}
+    pull_policy: never
+    command: ["python", "-m", "shopfloor_common.migrate", "--dir", "/app/migrations"]
+    environment:
+      DATABASE_URL: postgresql://shopfloor:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in shopfloor/.env}@postgres:5432/shopfloor
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      SERVICE_VERSION: ${SERVICE_VERSION:-0.1.0}
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    image: shopfloor-api:${SERVICE_VERSION:-0.1.0}
+    environment:
+      <<: *app-env
+      CACHE_MAX_ITEMS: ${CACHE_MAX_ITEMS:-1000}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on: *app-depends
+    restart: unless-stopped
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  worker:
+    build:
+      context: .
+      dockerfile: worker/Dockerfile
+    image: shopfloor-worker:${SERVICE_VERSION:-0.1.0}
+    environment:
+      <<: *app-env
+      WORKER_BATCH_SIZE: ${WORKER_BATCH_SIZE:-10}
+      WORK_TIME_MS: ${WORK_TIME_MS:-200}
+      RECLAIM_IDLE_MS: ${RECLAIM_IDLE_MS:-15000}
+      MAX_DELIVERIES: ${MAX_DELIVERIES:-3}
+    deploy:
+      replicas: 2
+    ports:
+      - "127.0.0.1:9101-9102:9100"
+    depends_on: *app-depends
+    restart: unless-stopped
+    mem_limit: 192m
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9100/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  # Load generator, only with `--profile load` (make load / make spike).
+  k6:
+    image: grafana/k6:1.4.0
+    profiles: ["load"]
+    environment:
+      BASE_URL: http://api:8000
+    volumes:
+      - ./loadtest:/scripts:ro
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:
