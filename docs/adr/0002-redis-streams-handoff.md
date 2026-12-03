@@ -66,7 +66,7 @@ Use Redis Streams.
 - **Dead-lettering:** after a claim, the worker reads the entry's delivery count from
   `XPENDING`. An entry that has already been delivered `MAX_DELIVERIES` times (default 3) without
   an ack, i.e. whose count after this claim exceeds `MAX_DELIVERIES`, is copied to the stream
-  `orders.dlq` (original fields plus `source_id`, `deliveries`, `reason`, `dead_lettered_at`),
+  `orders.dlq` (original fields plus `source_id`, `deliveries` (the number of failed deliveries), `reason`, `dead_lettered_at`),
   its order (if the entry has a valid `order_id`) is marked `failed`, and the original is acked.
   Order of operations: mark failed → `XADD orders.dlq` → `XACK`; each step is idempotent or
   retried on the next reclaim, so a crash part-way through at worst duplicates a DLQ entry.
