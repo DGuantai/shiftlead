@@ -1,6 +1,10 @@
 // Spike: 20 rps baseline, ramp to 200 rps, hold, back down. `make spike`
-// Expect the queue to back up during the hold (worker capacity is below the
-// order rate) and drain afterwards. Thresholds are deliberately loose.
+//
+// Observational: it shows how Shopfloor degrades, so the only gate is "no
+// errors". Measured on a laptop (Docker Desktop on WSL2, 2026-12-03): a single
+// api process tops out around 65-70 rps, create_order p95 rises to ~6 s during
+// the hold, k6 drops iterations, error rate stays 0%, and the queue drains
+// within seconds of the ramp-down.
 import { loadCatalogue, mixedRequest } from './lib.js';
 
 export const options = {
@@ -22,7 +26,6 @@ export const options = {
   },
   thresholds: {
     http_req_failed: ['rate<0.05'],
-    'http_req_duration{name:create_order}': ['p(95)<1000'],
   },
 };
 
