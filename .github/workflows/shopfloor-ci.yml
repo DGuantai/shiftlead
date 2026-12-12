@@ -92,6 +92,10 @@ jobs:
     needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      # Overrides SERVICE_VERSION from .env: Compose tags the images
+      # shopfloor-api:<commit> and the containers log that version.
+      SERVICE_VERSION: ${{ github.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -120,6 +124,20 @@ jobs:
       - name: Integration tests
         run: make test-integration
 
+      # Only after main's tests pass: hand the exact tested images to `publish`.
+      - name: Save tested images
+        if: github.event_name == 'push'
+        run: docker save --output images.tar "shopfloor-api:${SERVICE_VERSION}" "shopfloor-worker:${SERVICE_VERSION}"
+
+      - name: Upload tested images
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shopfloor-images
+          path: images.tar
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Stack logs
         if: failure()
         run: docker compose --project-directory shopfloor -f shopfloor/compose.yaml logs --no-color --tail=300
@@ -128,12 +146,51 @@ jobs:
         if: always()
         run: make down
 
+  publish:
+    name: publish images
+    needs: build-and-integration
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The only job allowed to write packages, and it runs no repo code.
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # Registry paths must be lowercase, even though the GitHub user is DGuantai.
+      REGISTRY: ghcr.io/dguantai/shiftlead
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Download tested images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shopfloor-images
+
+      - name: Load tested images
+        run: docker load --input images.tar
+
+      - name: Log in to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+
+      - name: Tag and push (tag = commit SHA)
+        run: |
+          for svc in api worker; do
+            local_ref="shopfloor-${svc}:${SHA}"
+            remote_ref="${REGISTRY}/shopfloor-${svc}:${SHA}"
+            docker tag "$local_ref" "$remote_ref"
+            docker push "$remote_ref"
+            echo "Pushed $(docker inspect --format '{{index .RepoDigests 0}}' "$remote_ref")" >> "$GITHUB_STEP_SUMMARY"
+          done
+
   ci-gate:
     name: ci-gate
     # always(): the gate must never be skipped, because a skipped required
     # check counts as passed.
     if: always()
-    needs: [changes, checks, build-and-integration]
+    needs: [changes, checks, build-and-integration, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
