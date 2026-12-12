@@ -5,7 +5,7 @@ description = "Shopfloor order API"
 requires-python = "==3.12.*"
 dependencies = [
     "shopfloor-common",
-    "fastapi>=0.115",
+    "fastapi>=0.166.0",
     "uvicorn>=0.32",
 ]
 
