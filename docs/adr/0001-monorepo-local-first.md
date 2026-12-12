@@ -1,7 +1,7 @@
 # ADR-0001 — Monorepo, local-first development and evaluation
 
 - **Status:** Accepted
-- **Date:** 2026-12-03
+- **Date:** 2026-12-03 (amended 2026-12-12: how CI is scoped per area, see Decision and Validation)
 - **Deciders:** repo owner
 
 ## Context
@@ -59,9 +59,14 @@ runs per change to an agent), so a run must be **cheap** (no per-run cloud cost)
   artefacts are files with a documented schema (scenario specs, dashboards as code, ADRs).
 - **Docker Compose is the primary environment** for development, fault injection and evals.
   Azure Container Apps is a later deployment target for the same images.
-- **CI is path-filtered per area** (for example `shopfloor-ci.yml` runs on `shopfloor/**` and its
-  own workflow file). A contract file (for example `docs/scenarios/**`) triggers the workflows
-  of every area that reads it.
+- **CI is scoped per area.** Each area's heavy jobs run only when that area (or its own
+  workflow file) changes. A workflow does this either with an `on: paths:` filter or, when it
+  must report a required status on every PR, with a `changes` job that decides which jobs run
+  and an always-run gate job (`if: always()`) that fails unless every job succeeded or was
+  skipped on purpose. `shopfloor-ci.yml` uses the second form, and its `ci-gate` job is the
+  required status check on `main`: a workflow skipped by `on: paths:` reports no status at all,
+  so a required check on it would block unrelated PRs forever. A contract file (for example
+  `docs/scenarios/**`) triggers the workflows of every area that reads it.
 - **The same images run locally and in the cloud.** Images are built once from multi-stage
   Dockerfiles and tagged from `SERVICE_VERSION`; environments differ only in configuration.
 - **12-factor configuration.** All behaviour that differs between environments is set by
@@ -89,7 +94,7 @@ runs per change to an agent), so a run must be **cheap** (no per-run cloud cost)
 
 | Consequence | Mitigation |
 |---|---|
-| Every push could run every area's CI | Path filters per workflow; contract paths fan out explicitly |
+| Every push could run every area's CI | Per-area scoping (`on: paths:` or a `changes` job feeding an always-run gate); contract paths fan out explicitly |
 | Boundaries are convention, not repo permissions | No cross-area imports (each area is its own Python project); CODEOWNERS; review |
 | **Parity gap: revisions.** Container Apps rolls out revisions with traffic splitting; Compose replaces containers in place. Rollback drills locally do not exercise revision behaviour | Keep the rollback runbook explicit about both; validate revision behaviour in the Azure environment before trusting a rollback drill result |
 | **Parity gap: identity.** Locally we use passwords from `.env`; in Azure, managed identity and Key Vault. Auth failures and token expiry cannot be reproduced locally | Connection strings are opaque env vars in code, so swapping auth mode is config-only; add a cloud smoke test at the Azure move |
@@ -106,8 +111,10 @@ runs per change to an agent), so a run must be **cheap** (no per-run cloud cost)
 
 ## Validation
 
-- [ ] Every workflow in `.github/workflows/` has a `paths:` filter for its area and its own
-      file. *CI review, manual check listed in `shopfloor/README.md`.*
+- [ ] Every workflow in `.github/workflows/` is scoped to its area and its own file, either
+      with an `on: paths:` filter or with a `changes` job feeding an always-run gate job.
+      A docs-only PR skips `shopfloor-ci`'s `checks` and `build-and-integration` jobs and
+      `ci-gate` still passes. *CI review, manual check listed in `shopfloor/README.md`.*
 - [ ] `docker compose up --wait` brings the full Shopfloor stack to healthy from an empty
       Docker host with no cloud credentials. *CI integration job.*
 - [ ] The image deployed is the image tested: CI builds `shopfloor-api:${SERVICE_VERSION}` and
