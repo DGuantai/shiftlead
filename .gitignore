@@ -31,3 +31,11 @@ shopfloor/loadtest/results/
 *.swp
 *.swo
 .DS_Store
+
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
