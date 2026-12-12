@@ -1,0 +1,38 @@
+# Dependabot proposes dependency bumps as PRs. It never merges: every PR
+# goes through ci-gate like any other change, and a human decides.
+version: 2
+updates:
+  # The actions used in .github/workflows (updates the SHA and the # vX comment together)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Africa/Nairobi
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Python packages in shopfloor/uv.lock
+  - package-ecosystem: uv
+    directory: /shopfloor
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Africa/Nairobi
+    open-pull-requests-limit: 5
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
+
+  # Base images in the Dockerfiles (FROM lines)
+  - package-ecosystem: docker
+    directories: ["/shopfloor/api", "/shopfloor/worker"]
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Africa/Nairobi
+    ignore:
+      # Python 3.12 is a stack decision (CLAUDE.md), not a bot's call.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

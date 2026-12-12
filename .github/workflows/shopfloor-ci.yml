@@ -1,18 +1,13 @@
 name: shopfloor-ci
 
-# Path-filtered per ADR-0001: only Shopfloor changes (and this file) run it.
+# ADR-0001: Shopfloor checks run only when Shopfloor (or this CI) changes.
+# The filter lives in the `changes` job, not in `on: paths:`, so the workflow
+# always starts and `ci-gate` always reports. `ci-gate` is the one required
+# check on main.
 on:
   push:
     branches: [main]
-    paths:
-      - "shopfloor/**"
-      - "Makefile"
-      - ".github/workflows/shopfloor-ci.yml"
   pull_request:
-    paths:
-      - "shopfloor/**"
-      - "Makefile"
-      - ".github/workflows/shopfloor-ci.yml"
 
 permissions:
   contents: read
@@ -25,14 +20,55 @@ env:
   UV_VERSION: "0.13.12"
 
 jobs:
+  changes:
+    name: detect changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      shopfloor: ${{ steps.filter.outputs.shopfloor }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Did Shopfloor or its CI change?
+        id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            # On a PR, HEAD is a temporary merge commit whose first parent
+            # is main, so this diff is exactly what the PR changes.
+            base="HEAD^1"
+          else
+            base="$BEFORE"
+          fi
+          # Unknown base (e.g. a brand-new branch): run everything, never guess.
+          if ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
+            echo "Base commit unknown, running everything."
+            echo "shopfloor=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "$base" HEAD)"
+          echo "Changed files:"
+          echo "$changed"
+          if grep -qE '^(shopfloor/|Makefile$|\.github/workflows/shopfloor-ci\.yml$)' <<< "$changed"; then
+            echo "shopfloor=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "shopfloor=false" >> "$GITHUB_OUTPUT"
+          fi
+
   checks:
     name: lint, typecheck, unit tests
+    needs: changes
+    if: needs.changes.outputs.shopfloor == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
@@ -57,9 +93,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
@@ -91,3 +127,24 @@ jobs:
       - name: Stop stack
         if: always()
         run: make down
+
+  ci-gate:
+    name: ci-gate
+    # always(): the gate must never be skipped, because a skipped required
+    # check counts as passed.
+    if: always()
+    needs: [changes, checks, build-and-integration]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Every job succeeded or was skipped on purpose
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
+              echo "::error::A required job ended as '$r'."
+              exit 1
+            fi
+          done
