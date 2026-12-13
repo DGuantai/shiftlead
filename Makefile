@@ -57,3 +57,24 @@ typecheck: ## mypy --strict
 
 fmt: ## Format and autofix
 	$(UV) ruff format . && uv run ruff check --fix .
+
+# ---- Terraform (Azure) ----
+ENV ?= dev
+TF  := terraform -chdir=infra/terraform
+export ARM_SUBSCRIPTION_ID ?= $(shell az account show --query id -o tsv 2>/dev/null)
+
+.PHONY: tf-init tf-plan tf-apply tf-output tf-destroy
+tf-init:     ## Connect Terraform to its remote state (once, or after backend/provider changes)
+	$(TF) init -upgrade -backend-config=backend.hcl
+
+tf-plan:     ## Show what would change and save the plan
+	$(TF) plan -var-file=$(ENV).tfvars -out=$(ENV).tfplan
+
+tf-apply:    ## Apply exactly the plan you just reviewed
+	$(TF) apply $(ENV).tfplan
+
+tf-output:   ## Print outputs (URLs, names)
+	$(TF) output
+
+tf-destroy:  ## Tear the environment down (asks for confirmation)
+	$(TF) destroy -var-file=$(ENV).tfvars
