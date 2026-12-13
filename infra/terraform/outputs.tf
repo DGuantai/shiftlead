@@ -26,3 +26,11 @@ output "database_url_secret_id" {
 output "apps_identity_id" {
   value = azurerm_user_assigned_identity.apps.id
 }
+
+output "api_url" {
+  value = "https://${azurerm_container_app.api.ingress[0].fqdn}"
+}
+
+output "migrate_job_name" {
+  value = azurerm_container_app_job.migrate.name
+}
