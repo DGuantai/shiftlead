@@ -8,3 +8,9 @@ variable "environment" {
   type        = string
   default     = "dev"
 }
+
+variable "db_password_version" {
+  description = "Bump to rotate the Postgres password (and the DATABASE_URL secret) on the next apply."
+  type        = number
+  default     = 1
+}

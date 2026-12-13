@@ -9,3 +9,20 @@ output "container_app_environment_name" {
 output "container_app_environment_default_domain" {
   value = azurerm_container_app_environment.main.default_domain
 }
+
+output "postgres_fqdn" {
+  value = azurerm_postgresql_flexible_server.main.fqdn
+}
+
+output "key_vault_name" {
+  value = azurerm_key_vault.main.name
+}
+
+output "database_url_secret_id" {
+  description = "Version-less Key Vault ID; apps always read the latest version."
+  value       = azurerm_key_vault_secret.database_url.versionless_id
+}
+
+output "apps_identity_id" {
+  value = azurerm_user_assigned_identity.apps.id
+}
