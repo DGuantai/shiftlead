@@ -1,0 +1,23 @@
+{
+  "Name": "Shopfloor Deployer (dev)",
+  "IsCustom": true,
+  "Description": "Roll out new images to the Shopfloor container apps and run the migrate job in rg-shopfloor-dev. Cannot delete apps or jobs, or touch the database, Key Vault, network or role assignments.",
+  "Actions": [
+    "Microsoft.Resources/subscriptions/resourceGroups/read",
+    "Microsoft.App/containerApps/*",
+    "Microsoft.App/jobs/*",
+    "Microsoft.App/managedEnvironments/read",
+    "Microsoft.App/managedEnvironments/join/action",
+    "Microsoft.ManagedIdentity/userAssignedIdentities/read",
+    "Microsoft.ManagedIdentity/userAssignedIdentities/assign/action"
+  ],
+  "NotActions": [
+    "Microsoft.App/containerApps/delete",
+    "Microsoft.App/jobs/delete"
+  ],
+  "DataActions": [],
+  "NotDataActions": [],
+  "AssignableScopes": [
+    "/subscriptions/<SUBSCRIPTION_ID>/resourceGroups/rg-shopfloor-dev"
+  ]
+}

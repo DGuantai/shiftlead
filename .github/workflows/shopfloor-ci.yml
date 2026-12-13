@@ -14,7 +14,9 @@ permissions:
 
 concurrency:
   group: shopfloor-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # PRs: a new push makes the old run pointless, so cancel it.
+  # main: every commit must build, publish and deploy, so never cancel.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_VERSION: "0.13.14"
@@ -184,6 +186,18 @@ jobs:
             docker push "$remote_ref"
             echo "Pushed $(docker inspect --format '{{index .RepoDigests 0}}' "$remote_ref")" >> "$GITHUB_STEP_SUMMARY"
           done
+
+  deploy:
+    name: deploy
+    needs: publish
+    if: needs.publish.result == 'success'
+    # A called workflow can only use permissions its caller grants.
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy-dev.yml
+    with:
+      image_tag: ${{ github.sha }}
 
   ci-gate:
     name: ci-gate
