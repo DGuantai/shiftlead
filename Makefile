@@ -67,8 +67,15 @@ export ARM_SUBSCRIPTION_ID ?= $(shell az account show --query id -o tsv 2>/dev/n
 tf-init:     ## Connect Terraform to its remote state (once, or after backend/provider changes)
 	$(TF) init -upgrade -backend-config=backend.hcl
 
+# CI decides which image runs (deploy-dev workflow); Terraform owns the rest.
+# So plan with the image tag that is live right now: Terraform then never
+# rolls a deploy back. Falls back to image_tag in $(ENV).tfvars when nothing
+# is deployed yet (a fresh environment).
 tf-plan:     ## Show what would change and save the plan
-	$(TF) plan -var-file=$(ENV).tfvars -out=$(ENV).tfplan
+	@TAG=$$(az containerapp show -g rg-shopfloor-$(ENV) -n api \
+	    --query "properties.template.containers[0].image" -o tsv 2>/dev/null | sed 's/.*://'); \
+	if [ -n "$$TAG" ]; then echo "Planning with the live image tag $$TAG"; set -- -var "image_tag=$$TAG"; fi; \
+	$(TF) plan -var-file=$(ENV).tfvars "$$@" -out=$(ENV).tfplan
 
 tf-apply:    ## Apply exactly the plan you just reviewed
 	$(TF) apply $(ENV).tfplan

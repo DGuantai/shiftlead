@@ -1,0 +1,138 @@
+# Deploys one build (a commit SHA) to the dev environment:
+#   migrate job -> api -> worker -> smoke test.
+# Called by shopfloor-ci after "publish images" on main, and runnable by hand
+# (Actions -> deploy-dev -> Run workflow) to roll back or forward to any
+# commit whose images exist in GHCR.
+#
+# Terraform owns the infrastructure; this workflow only changes which image
+# runs (and SERVICE_VERSION, which names it). See infra/README.md.
+name: deploy-dev
+
+on:
+  workflow_call:
+    inputs:
+      image_tag:
+        description: Full commit SHA whose images to deploy
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Full 40-character commit SHA whose images exist in GHCR
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  deploy:
+    name: deploy to dev
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # One deploy at a time, never interrupted halfway. A newer queued deploy
+    # replaces an older queued one, so the latest commit wins.
+    concurrency:
+      group: deploy-dev
+      cancel-in-progress: false
+    environment:
+      name: dev
+      url: ${{ steps.smoke.outputs.api_url }}
+    permissions:
+      id-token: write   # OIDC login to Azure (Step 9)
+      contents: read
+    env:
+      RG: rg-shopfloor-dev
+      REGISTRY: ghcr.io/dguantai/shiftlead
+      TAG: ${{ inputs.image_tag }}
+    steps:
+      - name: Check the tag and that both images exist
+        run: |
+          if ! [[ "$TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::image_tag must be a full 40-character commit SHA, got '$TAG'"
+            exit 1
+          fi
+          for svc in api worker; do
+            if ! docker manifest inspect "$REGISTRY/shopfloor-$svc:$TAG" > /dev/null; then
+              echo "::error::$REGISTRY/shopfloor-$svc:$TAG does not exist. Only commits whose CI ran 'publish images' have images."
+              exit 1
+            fi
+          done
+          echo "Deploying $TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Log in to Azure with OIDC
+        uses: azure/login@053f7285eb20bf5469ef084617b0b24d3cec53fc # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Install the Container Apps CLI extension
+        run: az extension add --name containerapp --upgrade --only-show-errors
+
+      - name: Migrate the database (must succeed before the apps change)
+        run: |
+          az containerapp job update -g "$RG" -n shopfloor-migrate \
+            --image "$REGISTRY/shopfloor-api:$TAG" \
+            --set-env-vars "SERVICE_VERSION=$TAG" \
+            --only-show-errors -o none
+          EXEC=$(az containerapp job start -g "$RG" -n shopfloor-migrate --query name -o tsv)
+          echo "Started $EXEC"
+          for i in $(seq 1 60); do
+            STATUS=$(az containerapp job execution show -g "$RG" -n shopfloor-migrate \
+              --job-execution-name "$EXEC" --query properties.status -o tsv)
+            echo "[$i] $STATUS"
+            case "$STATUS" in
+              Succeeded) echo "Migration $EXEC succeeded" >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+              Failed|Stopped|Degraded) echo "::error::Migration $EXEC ended $STATUS. Apps were NOT changed."; exit 1 ;;
+            esac
+            sleep 5
+          done
+          echo "::error::Migration $EXEC still '$STATUS' after 5 minutes. Apps were NOT changed."
+          exit 1
+
+      - name: Roll out api and worker
+        run: |
+          rollout() {
+            local app=$1 image=$2
+            az containerapp update -g "$RG" -n "$app" \
+              --image "$image" --set-env-vars "SERVICE_VERSION=$TAG" \
+              --only-show-errors -o none
+            # Single revision mode: the old revision keeps serving until the
+            # new one is ready. Wait until the newest revision IS the ready one.
+            for i in $(seq 1 60); do
+              read -r latest ready < <(az containerapp show -g "$RG" -n "$app" \
+                --query "[properties.latestRevisionName, properties.latestReadyRevisionName]" -o tsv | paste -s)
+              echo "[$app $i] latest=$latest ready=$ready"
+              if [ "$latest" = "$ready" ]; then
+                echo "$app: revision $latest is ready" >> "$GITHUB_STEP_SUMMARY"
+                return 0
+              fi
+              sleep 5
+            done
+            echo "::error::$app revision $latest never became ready (still serving $ready)"
+            return 1
+          }
+          rollout api "$REGISTRY/shopfloor-api:$TAG"
+          rollout worker "$REGISTRY/shopfloor-worker:$TAG"
+
+      - name: Smoke test (internet -> api -> Postgres -> Redis -> worker)
+        id: smoke
+        run: |
+          API="https://$(az containerapp show -g "$RG" -n api --query properties.configuration.ingress.fqdn -o tsv)"
+          echo "api_url=$API" >> "$GITHUB_OUTPUT"
+          curl -fsS --retry 10 --retry-all-errors --retry-delay 3 "$API/readyz"; echo
+          ORDER=$(curl -fsS -X POST "$API/orders" -H 'content-type: application/json' \
+            -d '{"customer_id":"deploy-smoke","items":[{"sku":"FST-M6-20","quantity":1}]}' | jq -r .id)
+          echo "Smoke order $ORDER"
+          for i in $(seq 1 20); do
+            STATUS=$(curl -fsS "$API/orders/$ORDER" | jq -r .status)
+            echo "[$i] $STATUS"
+            if [ "$STATUS" = "done" ]; then
+              echo "Smoke order $ORDER: done" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            [ "$STATUS" = "failed" ] && break
+            sleep 3
+          done
+          echo "::error::Smoke order $ORDER ended '$STATUS'. Roll back: run deploy-dev with the previous SHA."
+          exit 1
