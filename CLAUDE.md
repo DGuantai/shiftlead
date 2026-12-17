@@ -7,7 +7,8 @@
 - `docs/scenarios/`: fault scenarios S01-S05 (answer keys for evals). Read-only for agents.
 - `observability/`: local Prometheus, Alertmanager, Grafana, webhook stub; alert rules in `observability/prometheus/alerts.yml`.
 - `faults/`: fault injector for the scenarios. `infra/`: Terraform for Azure (dev is torn down).
-- Platform folders still to come: `shiftlead/`, `evals/`.
+- `shiftlead/`: the AI platform (Investigator agent, MCP tool servers). Its own uv project, separate from `shopfloor/`. Settings in `shiftlead/.env` (see `.env.example`).
+- Platform folder still to come: `evals/`.
 
 ## Rules
 - Treat `shopfloor/` as another team's code. Work around it (config, env vars, Toxiproxy, sidecars). Change it only in small, justified PRs and say so. No AI code inside it.
@@ -26,3 +27,4 @@ Python 3.12, uv, FastAPI, psycopg 3, redis-py, pytest, ruff, mypy --strict. Dock
 - `make load` / `make spike`
 - `make obs-up` / `make obs-down` / `make obs-test` (alert rule tests) / `make obs-alerts` / `make obs-reload`
 - `make fault-inject S=S03` / `make fault-reset S=S03` (or `S=all`) / `make fault-status`
+- `make sl-sync` / `make sl-test` / `make sl-lint` / `make sl-typecheck` / `make sl-fmt` / `make sl-config` (Shiftlead)

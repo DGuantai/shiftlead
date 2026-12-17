@@ -1,9 +1,11 @@
 name: shopfloor-ci
 
-# ADR-0001: Shopfloor checks run only when Shopfloor (or this CI) changes.
+# One workflow for the whole repo, so `ci-gate` stays the one required check
+# on main. The `changes` job decides which areas run:
+#   - Shopfloor checks run when Shopfloor (or this CI, or the Makefile) changes.
+#   - Shiftlead checks run when shiftlead/ (or this CI, or the Makefile) changes.
 # The filter lives in the `changes` job, not in `on: paths:`, so the workflow
-# always starts and `ci-gate` always reports. `ci-gate` is the one required
-# check on main.
+# always starts and `ci-gate` always reports.
 on:
   push:
     branches: [main]
@@ -28,12 +30,13 @@ jobs:
     timeout-minutes: 5
     outputs:
       shopfloor: ${{ steps.filter.outputs.shopfloor }}
+      shiftlead: ${{ steps.filter.outputs.shiftlead }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Did Shopfloor or its CI change?
+      - name: Which areas changed?
         id: filter
         env:
           EVENT: ${{ github.event_name }}
@@ -50,6 +53,7 @@ jobs:
           if ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
             echo "Base commit unknown, running everything."
             echo "shopfloor=true" >> "$GITHUB_OUTPUT"
+            echo "shiftlead=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed="$(git diff --name-only "$base" HEAD)"
@@ -59,6 +63,11 @@ jobs:
             echo "shopfloor=true" >> "$GITHUB_OUTPUT"
           else
             echo "shopfloor=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qE '^(shiftlead/|Makefile$|\.github/workflows/shopfloor-ci\.yml$)' <<< "$changed"; then
+            echo "shiftlead=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "shiftlead=false" >> "$GITHUB_OUTPUT"
           fi
 
   checks:
@@ -88,6 +97,34 @@ jobs:
 
       - name: Unit tests
         run: make test
+
+  shiftlead-checks:
+    name: shiftlead lint, typecheck, unit tests
+    needs: changes
+    if: needs.changes.outputs.shiftlead == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: shiftlead/uv.lock
+
+      - name: Install dependencies
+        working-directory: shiftlead
+        run: uv sync --frozen
+
+      - name: Lint (ruff)
+        run: make sl-lint
+
+      - name: Typecheck (mypy --strict)
+        run: make sl-typecheck
+
+      - name: Unit tests
+        run: make sl-test
 
   build-and-integration:
     name: image build, integration tests
@@ -190,7 +227,9 @@ jobs:
   deploy:
     name: deploy
     needs: publish
-    if: needs.publish.result == 'success'
+    # Off while Azure dev is torn down. To turn it back on: Settings ->
+    # Secrets and variables -> Actions -> Variables -> DEPLOY_DEV_ENABLED=true.
+    if: needs.publish.result == 'success' && vars.DEPLOY_DEV_ENABLED == 'true'
     # A called workflow can only use permissions its caller grants.
     permissions:
       contents: read
@@ -204,7 +243,7 @@ jobs:
     # always(): the gate must never be skipped, because a skipped required
     # check counts as passed.
     if: always()
-    needs: [changes, checks, build-and-integration, publish]
+    needs: [changes, checks, shiftlead-checks, build-and-integration, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

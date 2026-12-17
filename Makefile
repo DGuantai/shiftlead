@@ -129,3 +129,25 @@ fault-reset: ## Put it back: make fault-reset S=S03, or S=all
 
 fault-status: ## Show which scenarios are currently injected
 	@$(FAULTS) status
+
+# --- shiftlead (the AI platform; its own uv project in shiftlead/) ---------
+SL := cd shiftlead && uv run
+
+.PHONY: sl-sync sl-test sl-lint sl-typecheck sl-fmt sl-config
+sl-sync:      ## Install Shiftlead's dependencies (after changing pyproject.toml)
+	cd shiftlead && uv sync
+
+sl-test:      ## Shiftlead unit tests
+	$(SL) pytest
+
+sl-lint:      ## Shiftlead ruff check + format check
+	$(SL) ruff check . && uv run ruff format --check .
+
+sl-typecheck: ## Shiftlead mypy --strict
+	$(SL) mypy
+
+sl-fmt:       ## Format and autofix Shiftlead code
+	$(SL) ruff format . && uv run ruff check --fix .
+
+sl-config:    ## Show the settings Shiftlead would use (secrets masked)
+	$(SL) python -m shiftlead
