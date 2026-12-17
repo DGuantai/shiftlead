@@ -114,3 +114,18 @@ obs-test:    ## Check alert rules and run their unit tests (no stack needed)
 
 obs-alerts:  ## Follow alerts as the webhook stub receives them
 	$(OBS) logs -f --no-log-prefix webhook-stub
+
+
+# --- faults (local fault injection; scenarios in docs/scenarios/) ----------
+FAULTS := python3 faults/faults.py
+
+.PHONY: fault-inject fault-reset fault-status
+fault-inject: ## Break something on purpose: make fault-inject S=S03
+	@test -n "$(S)" || { echo "usage: make fault-inject S=S01 (S01..S05)"; exit 1; }
+	$(FAULTS) inject $(S)
+
+fault-reset: ## Put it back: make fault-reset S=S03, or S=all
+	$(FAULTS) reset $(or $(S),all)
+
+fault-status: ## Show which scenarios are currently injected
+	@$(FAULTS) status
