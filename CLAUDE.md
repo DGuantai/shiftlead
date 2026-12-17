@@ -28,3 +28,4 @@ Python 3.12, uv, FastAPI, psycopg 3, redis-py, pytest, ruff, mypy --strict. Dock
 - `make obs-up` / `make obs-down` / `make obs-test` (alert rule tests) / `make obs-alerts` / `make obs-reload`
 - `make fault-inject S=S03` / `make fault-reset S=S03` (or `S=all`) / `make fault-status`
 - `make sl-sync` / `make sl-test` / `make sl-lint` / `make sl-typecheck` / `make sl-fmt` / `make sl-config` (Shiftlead)
+- `make sl-smoke-docker` (call every docker-readonly tool once; needs `make up`). The server is registered for Claude Code in `.mcp.json` as `shiftlead-docker`.

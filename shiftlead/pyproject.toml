@@ -6,6 +6,8 @@ version = "0.1.0"
 description = "AI shift lead for Shopfloor: investigates incidents, proposes fixes"
 requires-python = "==3.12.*"
 dependencies = [
+    "docker>=7.2.0",
+    "mcp>=2.3.0",
     "pydantic-settings>=2.16",
 ]
 
@@ -33,9 +35,16 @@ strict = true
 plugins = ["pydantic.mypy"]
 files = ["src", "tests"]
 
+# The Docker SDK ships no type hints; treat it as untyped instead of adding a stubs package.
+[[tool.mypy.overrides]]
+module = ["docker", "docker.*"]
+ignore_missing_imports = true
+
 [[tool.mypy.overrides]]
 module = ["tests.*"]
 disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
