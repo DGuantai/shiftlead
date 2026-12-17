@@ -85,3 +85,23 @@ tf-output:   ## Print outputs (URLs, names)
 
 tf-destroy:  ## Tear the environment down (asks for confirmation)
 	$(TF) destroy -var-file=$(ENV).tfvars
+
+	
+# --- observability (local monitoring: Prometheus + Grafana) ---------------
+OBS := $(COMPOSE) -f observability/compose.yaml
+
+.PHONY: obs-up obs-down obs-ps obs-reload
+obs-up:      ## Start Prometheus + Grafana next to Shopfloor (make up first)
+	@docker network inspect shopfloor_default >/dev/null 2>&1 || \
+	    { echo "Shopfloor isn't running. Run make up first."; exit 1; }
+	$(OBS) up -d --wait
+	@echo "Prometheus: http://localhost:9090   Grafana: http://localhost:3000"
+
+obs-down:    ## Stop Prometheus + Grafana (keeps their data)
+	$(OBS) down
+
+obs-ps:      ## Show monitoring containers
+	$(OBS) ps
+
+obs-reload:  ## Make Prometheus re-read its config and rules
+	curl -fsS -X POST http://localhost:9090/-/reload && echo "reloaded"
