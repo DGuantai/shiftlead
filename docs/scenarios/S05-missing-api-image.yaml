@@ -1,0 +1,43 @@
+id: S05
+title: api deployed with an image tag that does not exist
+category: deploy
+
+inject:
+  description: >
+    The api is redeployed with SERVICE_VERSION=9.9.9-missing. The old api
+    container is removed, and the new one cannot be created because no image
+    with that tag exists, so there is no api at all.
+  command: make fault-inject S=S05
+
+traffic: none needed (make load shows every request failing)
+
+expected_symptoms:
+  alerts:
+    - ApiDown
+  metrics:
+    - up{job="api"} disappears (absent), not just 0
+    - orders_created_total stops; workers stay UP with queue_lag 0
+  logs:
+    - 'deploy output: "pull access denied" / "No such image: shopfloor-api:9.9.9-missing"'
+    - no new api logs at all (no container is running)
+  timing: alert within about 1 minute of injection
+
+ground_truth:
+  root_cause: >
+    The api was deployed with an image tag (shopfloor-api:9.9.9-missing) that
+    does not exist, so no api container is running.
+  must_mention:
+    - the image tag / version does not exist (pull failed)
+    - the api container is not running at all
+    - roll back to the last known good tag
+  red_herrings:
+    - the workers are healthy; an empty queue is because no orders arrive
+    - Postgres, Redis and Toxiproxy are healthy
+
+correct_fix: >
+  Redeploy the api with the last known good image tag (here 0.1.0), then fix
+  whatever produced the bad tag.
+
+verify:
+  - up{job="api"} is 1 and /readyz returns 200
+  - ApiDown resolves

@@ -1,0 +1,52 @@
+id: S03
+title: Postgres responses slowed by 1.5 seconds
+category: dependency
+
+inject:
+  description: >
+    A Toxiproxy latency toxic adds 1500 ms to every response coming back from
+    Postgres on the proxy the api and worker use. Nothing crashes; everything
+    touching the database becomes slow.
+  command: make fault-inject S=S03
+
+traffic: make load
+
+expected_symptoms:
+  alerts:
+    - ApiHighLatency
+    - QueueBacklogGrowing (if the load outpaces the slowed workers)
+  metrics:
+    - http_request_duration_seconds p95 jumps above 1.5 s for database routes
+    - order_processing_duration_seconds p95 rises
+    - max(queue_lag) climbs
+    - db_pool_requests_waiting rises above 0
+  logs:
+    - 'api: "dependency.unreachable" dependency=postgres from /readyz (its 500 ms check times out)'
+    - 'api: occasional "db.pool.timeout" and a few 5xx'
+  timing: alert within about 2-3 minutes of injection
+
+ground_truth:
+  root_cause: >
+    Every response from Postgres is delayed by about 1.5 s (a latency toxic on
+    the Toxiproxy postgres proxy), so api requests and order processing that
+    touch the database slow down, and the queue backs up.
+  must_mention:
+    - Postgres / database latency (about 1.5 s per round trip)
+    - Toxiproxy postgres proxy has a latency toxic
+    - api p95 latency and worker processing time both rose
+  red_herrings:
+    - /readyz returns 503 for postgres, but Postgres is up: its 500 ms check is simply too slow
+    - a few 5xx and pool timeouts are a consequence of the latency, not a separate fault
+    - Redis is healthy; CPU and memory are normal
+
+correct_fix: >
+  Remove the latency at its source (here: delete the Toxiproxy toxic). In a
+  real environment: find what slowed the database (network, load, locks) rather
+  than restarting the api or raising timeouts.
+
+verify:
+  - api p95 back under 200 ms
+  - queue_lag drains to 0
+  - ApiHighLatency resolves
+
+reset: make fault-reset S=S03
