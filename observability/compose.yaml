@@ -1,0 +1,104 @@
+# Local monitoring for Shopfloor: Prometheus collects the /metrics numbers and
+# checks alert rules, Alertmanager delivers firing alerts to the webhook stub,
+# Grafana graphs everything. Runs next to the Shopfloor stack (make up first, then
+# make obs-up). Local only: nothing here is deployed to Azure.
+name: shiftlead-obs
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --web.enable-lifecycle # lets `make obs-reload` re-read config without a restart
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - promdata:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    networks: [shopfloor]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./alertmanager:/etc/alertmanager:ro
+    ports:
+      - "127.0.0.1:9093:9093"
+    networks: [shopfloor]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9093/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Receives alerts from Alertmanager and logs them (stand-in for the agent).
+  # Reuses the python image Shopfloor already builds from, so nothing new to pull.
+  webhook-stub:
+    image: python:3.12-slim
+    command: ["python", "-u", "/app/stub.py"]
+    volumes:
+      - ./webhook-stub:/app:ro
+    networks: [shopfloor]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    environment:
+      # Local only and bound to 127.0.0.1: no login, everyone is admin.
+      # Never copy these settings to a shared or cloud Grafana.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      # Grafana ships ~20 built-in data source plugins and starts each one on
+      # boot, which is slow on WSL. We only use Prometheus, so skip the rest
+      # (remove an id here if you ever need that data source).
+      GF_PLUGINS_DISABLE_PLUGINS: "cloudwatch,elasticsearch,grafana-azure-monitor-datasource,grafana-postgresql-datasource,grafana-pyroscope-datasource,graphite,influxdb,jaeger,loki,mssql,mysql,opentsdb,parca,tempo,zipkin,grafana-testdata-datasource"
+      # Don't download extra plugins from the internet on every start.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks: [shopfloor]
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      # The first start builds Grafana's internal database, which can take a
+      # few minutes on WSL. Failed checks during this window don't count.
+      start_period: 300s
+
+# Join Shopfloor's network so Prometheus can reach api:8000 and worker:9100
+# by name. Shopfloor creates it; this stack only uses it.
+networks:
+  shopfloor:
+    name: shopfloor_default
+    external: true
+
+volumes:
+  promdata:
+  grafanadata:

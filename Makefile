@@ -85,3 +85,32 @@ tf-output:   ## Print outputs (URLs, names)
 
 tf-destroy:  ## Tear the environment down (asks for confirmation)
 	$(TF) destroy -var-file=$(ENV).tfvars
+
+	
+# --- observability (local monitoring: Prometheus, Alertmanager, Grafana) ---
+OBS := $(COMPOSE) -f observability/compose.yaml
+PROMTOOL := docker run --rm -v $(CURDIR)/observability/prometheus:/rules:ro -w /rules \
+	--entrypoint promtool prom/prometheus:v3.17.0
+
+.PHONY: obs-up obs-down obs-ps obs-reload obs-test obs-alerts
+obs-up:      ## Start the monitoring stack next to Shopfloor (make up first)
+	@docker network inspect shopfloor_default >/dev/null 2>&1 || \
+	    { echo "Shopfloor isn't running. Run make up first."; exit 1; }
+	$(OBS) up -d --wait
+	@echo "Prometheus: http://localhost:9090   Alertmanager: http://localhost:9093   Grafana: http://localhost:3000"
+
+obs-down:    ## Stop the monitoring stack (keeps its data)
+	$(OBS) down
+
+obs-ps:      ## Show monitoring containers
+	$(OBS) ps
+
+obs-reload:  ## Make Prometheus re-read its config and alert rules
+	curl -fsS -X POST http://localhost:9090/-/reload && echo "reloaded"
+
+obs-test:    ## Check alert rules and run their unit tests (no stack needed)
+	$(PROMTOOL) check rules alerts.yml
+	$(PROMTOOL) test rules alerts.test.yml
+
+obs-alerts:  ## Follow alerts as the webhook stub receives them
+	$(OBS) logs -f --no-log-prefix webhook-stub
