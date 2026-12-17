@@ -17,7 +17,7 @@ locals {
   # api and worker also need Redis and a connection pool. "redis" is the
   # container app from redis.tf: inside one environment, apps reach each
   # other by name. The pool is small because B1ms Postgres allows only ~50
-  # connections in total: 3 api x 5 + 2 workers x 5 + migrate = 26.
+  # connections in total: 3 api x 5 + 1 worker x 5 + migrate = 21.
   queue_env = merge(local.common_env, {
     REDIS_URL   = "redis://redis:6379/0"
     DB_POOL_MIN = "1"
@@ -102,10 +102,12 @@ resource "azurerm_container_app" "api" {
   }
 
   template {
-    min_replicas = 1
+    # Scale to zero (Step 11b): no requests for a while, no replicas, no cost.
+    # The first request after that waits for a cold start (~10-30 s).
+    min_replicas = 0
     max_replicas = 3
 
-    # Add a replica for every 50 requests in flight. Step 11 revisits this.
+    # Add a replica for every 50 requests in flight; also wakes the api from 0.
     http_scale_rule {
       name                = "http-concurrency"
       concurrent_requests = "50"
@@ -185,9 +187,14 @@ resource "azurerm_container_app" "worker" {
   }
 
   template {
-    # Fixed at 2, like compose. Step 11 scales this on queue lag instead.
-    min_replicas = 2
-    max_replicas = 2
+    # Fixed at 1 replica (Step 11). We tried scaling on Redis queue lag, but
+    # the autoscaler (KEDA) runs outside the Container Apps environment and
+    # cannot reach our internal-only Redis container ("dial tcp ... i/o
+    # timeout"). Queue-based autoscaling needs a queue KEDA can reach, such as
+    # Azure Managed Redis or Service Bus. Never 0: with no working scaler,
+    # nothing would ever wake a worker and orders would sit unprocessed.
+    min_replicas = 1
+    max_replicas = 1
 
     # Time to finish the order in hand after SIGTERM (compose: 15s).
     termination_grace_period_seconds = 15
