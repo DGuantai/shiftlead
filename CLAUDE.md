@@ -4,7 +4,10 @@
 
 - `shopfloor/`: the brownfield app (FastAPI api, Redis Streams worker, Postgres). Built in Week 1. Details: `shopfloor/README.md`.
 - `docs/adr/`: architecture decisions. `docs/runbooks/`: ops runbooks. Read these when a task touches them.
-- Platform folders (`shiftlead/`, `evals/`, `observability/`, `faults/`, `infra/`) get created as the weeks go.
+- `docs/scenarios/`: fault scenarios S01-S05 (answer keys for evals). Read-only for agents.
+- `observability/`: local Prometheus, Alertmanager, Grafana, webhook stub; alert rules in `observability/prometheus/alerts.yml`.
+- `faults/`: fault injector for the scenarios. `infra/`: Terraform for Azure (dev is torn down).
+- Platform folders still to come: `shiftlead/`, `evals/`.
 
 ## Rules
 - Treat `shopfloor/` as another team's code. Work around it (config, env vars, Toxiproxy, sidecars). Change it only in small, justified PRs and say so. No AI code inside it.
@@ -21,3 +24,5 @@ Python 3.12, uv, FastAPI, psycopg 3, redis-py, pytest, ruff, mypy --strict. Dock
 - `make test` (unit) / `make test-integration` (needs `make up`)
 - `make lint` / `make typecheck` / `make fmt`
 - `make load` / `make spike`
+- `make obs-up` / `make obs-down` / `make obs-test` (alert rule tests) / `make obs-alerts` / `make obs-reload`
+- `make fault-inject S=S03` / `make fault-reset S=S03` (or `S=all`) / `make fault-status`

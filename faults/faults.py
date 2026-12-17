@@ -39,6 +39,12 @@ S05_BAD_TAG = "9.9.9-missing"
 DRY_RUN = False
 
 
+def say(message: str) -> None:
+    """Report what happened, unless this is a dry run (then nothing happened)."""
+    if not DRY_RUN:
+        print(message, flush=True)
+
+
 # --- helpers ----------------------------------------------------------------
 
 def run(cmd: list[str], env: dict[str, str] | None = None, check: bool = True,
@@ -137,8 +143,7 @@ def s02_inject() -> None:
          "-e", "BASE_URL=http://api:8000",
          "-v", f"{ROOT / 'faults' / 'load'}:/scripts:ro",
          K6_IMAGE, "run", "--quiet", "/scripts/product-scan.js"])
-    print("product-scan load running in the background "
-          f"(docker logs -f {SCAN_CONTAINER})")
+    say(f"product-scan load running in the background (docker logs -f {SCAN_CONTAINER})")
 
 
 def s02_reset() -> None:
@@ -171,13 +176,13 @@ def s04_inject() -> None:
     psql("ALTER USER shopfloor PASSWORD :'pw';", new_password)
     # Drop the pool's already-logged-in connections, as a DB restart would.
     dropped = psql(TERMINATE_APP_CONNECTIONS)
-    print(f"password changed in Postgres; dropped {dropped or '?'} app connections")
+    say(f"password changed in Postgres; dropped {dropped} app connections")
 
 
 def s04_reset() -> None:
     psql("ALTER USER shopfloor PASSWORD :'pw';", env_file_value("POSTGRES_PASSWORD"))
-    print("password set back to POSTGRES_PASSWORD from shopfloor/.env "
-          "(the pools reconnect on their own)")
+    say("password set back to POSTGRES_PASSWORD from shopfloor/.env "
+        "(the pools reconnect on their own)")
 
 
 def s05_inject() -> None:
@@ -188,7 +193,7 @@ def s05_inject() -> None:
     result = compose("up", "-d", "--no-deps", "--no-build", "--pull", "never", "api",
                      env={"SERVICE_VERSION": S05_BAD_TAG}, check=False)
     if result.returncode != 0:
-        print(f"deploy failed as intended:\n  {result.stderr.strip()}")
+        say(f"deploy failed as intended:\n  {result.stderr.strip()}")
 
 
 def s05_reset() -> None:
@@ -226,11 +231,12 @@ def status() -> None:
     toxics = toxiproxy("GET", "/proxies/postgres/toxics", quiet=True) or []
     scan = run(["docker", "ps", "-q", "--filter", f"name={SCAN_CONTAINER}"],
                check=False, quiet=True).stdout.strip()
-    # Log in over TCP inside the container, which checks the password the app
-    # has (shopfloor/.env) against the one Postgres has.
+    # Log in with the password the app has (shopfloor/.env). Use the host name
+    # "postgres", not localhost: the postgres image trusts localhost without
+    # checking any password, which would hide S04.
     login = run([*COMPOSE, "exec", "-T", "postgres", "psql", "-qAt", "-c", "select 1",
                  f"postgresql://shopfloor:{env_file_value('POSTGRES_PASSWORD')}"
-                 "@localhost/shopfloor"], check=False, quiet=True)
+                 "@postgres/shopfloor"], check=False, quiet=True)
     batch = worker.get("WORKER_BATCH_SIZE", "?")
     rows = [
         ("S01", bool(worker) and not batch.isdigit(),
@@ -271,12 +277,17 @@ def main() -> None:
         for name in ("S03", "S04", "S02", "S01", "S05"):
             print(f"--- reset {name}")
             SCENARIOS[name][1]()
+        if DRY_RUN:
+            print("dry run: nothing was changed")
         return
     if sid not in SCENARIOS:
         parser.error(f"scenario must be one of {', '.join(SCENARIOS)}"
                      + (" or all" if args.action == "reset" else ""))
     inject, reset = SCENARIOS[sid]
     (inject if args.action == "inject" else reset)()
+    if DRY_RUN:
+        print("dry run: nothing was changed")
+        return
     done = "injected" if args.action == "inject" else "reset"
     print(f"{sid} {done}. Spec in docs/scenarios/. "
           "Check with `make fault-status`, watch alerts with `make obs-alerts`.")
