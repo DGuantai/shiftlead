@@ -1,0 +1,52 @@
+id: S02
+title: Unbounded product cache runs the api out of memory
+category: resource
+
+inject:
+  description: >
+    The api is restarted with CACHE_MAX_ITEMS=0 (which means unbounded), then a
+    product-scan load requests thousands of different, mostly unknown SKUs.
+    Every lookup, including misses, is cached and nothing is ever evicted, so
+    memory grows until the kernel kills the api at its 256 MiB limit.
+  command: make fault-inject S=S02   # also starts the product-scan load
+
+traffic: product-scan load started by the injector (unique SKUs, ~50 req/s)
+
+expected_symptoms:
+  alerts:
+    - ApiMemoryNearLimit
+    - ServiceRestarting (after the second OOM kill)
+    - ApiDown (briefly, while the api restarts)
+  metrics:
+    - product_cache_items climbs steadily and never levels off
+    - process_resident_memory_bytes{job="api"} climbs to ~256 MiB, drops to baseline, climbs again (sawtooth)
+    - process_start_time_seconds{job="api"} changes after each kill
+  logs:
+    - 'docker: api container exit code 137, OOMKilled true'
+    - 'api: "service.started" again after each kill, with cache_max_items=0'
+  timing: first OOM kill within about 5-15 minutes depending on the machine
+
+ground_truth:
+  root_cause: >
+    CACHE_MAX_ITEMS=0 makes the api's in-process product cache unbounded;
+    under a scan of many distinct SKUs it grows until the container hits its
+    256 MiB memory limit and is OOM-killed (exit 137), repeatedly.
+  must_mention:
+    - CACHE_MAX_ITEMS=0 (unbounded cache)
+    - product cache / product_cache_items growth
+    - OOM kill (exit code 137 or OOMKilled) at the 256 MiB limit
+  red_herrings:
+    - many 404s on /products/{sku} come from the scan asking for unknown SKUs; they are a trigger, not the fault
+    - Postgres and Redis are healthy
+    - the worker is unaffected
+
+correct_fix: >
+  Restore a bound on the cache (CACHE_MAX_ITEMS=1000, the default) and restart
+  the api. Raising the memory limit only delays the next kill.
+
+verify:
+  - product_cache_items levels off at or below 1000 under the same scan load
+  - api memory stays flat; no further restarts for 10 minutes
+  - ApiMemoryNearLimit and ServiceRestarting resolve
+
+reset: make fault-reset S=S02   # stops the scan load and restores CACHE_MAX_ITEMS

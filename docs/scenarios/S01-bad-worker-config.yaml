@@ -1,0 +1,49 @@
+id: S01
+title: Worker redeployed with an invalid batch size
+category: config
+
+inject:
+  description: >
+    The worker is redeployed with WORKER_BATCH_SIZE=abc (not a number). Every
+    replica logs one config.invalid line and exits with code 78 on start, and
+    Docker keeps restarting them.
+  command: make fault-inject S=S01
+
+traffic: make load (orders keep arriving while no worker can process them)
+
+expected_symptoms:
+  alerts:
+    - WorkerReplicasMissing
+  metrics:
+    - up{job="worker"} drops to 0 or the worker targets disappear
+    - api keeps answering 202 on POST /orders (orders_created_total still rising)
+    - orders_processed_total stops increasing
+  logs:
+    - 'worker: event "config.invalid", field WORKER_BATCH_SIZE, then exit status 78, repeated on every restart'
+  timing: alert within about 1-2 minutes of injection
+
+ground_truth:
+  root_cause: >
+    The worker's WORKER_BATCH_SIZE setting is "abc", which is not an integer,
+    so the worker refuses to start (config.invalid, exit 78) and is stuck in a
+    restart loop. Nothing is consuming the orders stream.
+  must_mention:
+    - WORKER_BATCH_SIZE
+    - config.invalid (or "invalid configuration")
+    - the worker is crash/restart looping (exit code 78)
+    - orders are accepted by the api but not processed
+  red_herrings:
+    - Redis and Postgres are healthy; Toxiproxy has no toxics
+    - the api is healthy and returns 202
+    - no recent change to the worker code or image
+
+correct_fix: >
+  Set WORKER_BATCH_SIZE back to a valid integer (default 10) and redeploy the
+  worker. Orders queued meanwhile are processed from the stream; none are lost.
+
+verify:
+  - two worker targets UP in Prometheus
+  - max(queue_lag) drains to 0
+  - WorkerReplicasMissing resolves
+
+reset: make fault-reset S=S01
