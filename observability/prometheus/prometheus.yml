@@ -1,7 +1,16 @@
-# What Prometheus collects, and how often.
+# What Prometheus collects, how often, which alert rules it checks, and where
+# it sends alerts that fire.
 global:
   scrape_interval: 5s      # short so fault drills show up within seconds
   evaluation_interval: 5s
+
+rule_files:
+  - alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
 
 scrape_configs:
   # The api: one container, metrics on the same port as the app.

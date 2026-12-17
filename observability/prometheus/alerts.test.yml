@@ -1,0 +1,110 @@
+# Unit tests for alerts.yml: feed fake metric values in, check which alerts
+# fire and when. Run with `make obs-test`. No running stack needed.
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: api down fires after 30s
+    interval: 15s
+    input_series:
+      - series: 'up{job="api", instance="api:8000"}'
+        values: "1 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: ApiDown
+        exp_alerts: []
+      - eval_time: 60s
+        alertname: ApiDown
+        exp_alerts:
+          - exp_labels: {severity: page, service: api, job: api, instance: "api:8000"}
+            exp_annotations:
+              summary: The api is not answering /metrics
+              description: Prometheus has not been able to scrape the api for 30 seconds. Users cannot create or read orders.
+              runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/api-5xx-spike.md
+
+  - name: one of two workers missing
+    interval: 15s
+    input_series:
+      - series: 'up{job="worker", instance="w1"}'
+        values: "1x10"
+      - series: 'up{job="worker", instance="w2"}'
+        values: "1 0x9"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: WorkerReplicasMissing
+        exp_alerts:
+          - exp_labels: {severity: page, service: worker}
+            exp_annotations:
+              summary: Only 1 of 2 workers are healthy
+              description: Fewer worker replicas than expected have been reachable for 1 minute. Orders will queue up.
+              runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/worker-not-consuming.md
+
+  - name: restart loop
+    interval: 1m
+    input_series:
+      - series: 'process_start_time_seconds{job="worker", instance="w1"}'
+        values: "100 160 220 280"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ServiceRestarting
+        exp_alerts:
+          - exp_labels: {severity: page, job: worker, instance: w1}
+            exp_annotations:
+              summary: worker w1 restarted 3 times in 10 minutes
+              description: The process keeps starting over. Look at its last log lines before each start and at the container exit code.
+              runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/README.md
+
+  - name: 10% errors with traffic fires, idle does not
+    interval: 15s
+    input_series:
+      # 10 req/s, 1 of them a 500
+      - series: 'http_requests_total{job="api", route="/orders", method="POST", status="201"}'
+        values: "0+135x12"
+      - series: 'http_requests_total{job="api", route="/orders", method="POST", status="500"}'
+        values: "0+15x12"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ApiHighErrorRate
+        exp_alerts:
+          - exp_labels: {severity: page, service: api}
+            exp_annotations:
+              summary: 10% of api requests are failing
+              description: More than 5% of api requests returned a 5xx status for 1 minute.
+              runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/api-5xx-spike.md
+
+  - name: memory near limit
+    interval: 15s
+    input_series:
+      - series: 'process_resident_memory_bytes{job="api", instance="api:8000"}'
+        values: "100000000 240000000x6"
+    alert_rule_test:
+      - eval_time: 90s
+        alertname: ApiMemoryNearLimit
+        exp_alerts:
+          - exp_labels: {severity: page, service: api, job: api, instance: "api:8000"}
+            exp_annotations:
+              summary: api memory is 228.9MiB, close to its 256 MiB limit
+              description: The api process is about to be killed for running out of memory.
+              runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/README.md
+
+  - name: backlog of 200 for over a minute
+    interval: 15s
+    input_series:
+      - series: 'queue_lag{job="worker", instance="w1"}'
+        values: "200x8"
+      - series: 'queue_lag{job="worker", instance="w2"}'
+        values: "200x8"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: QueueBacklogGrowing
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: QueueBacklogGrowing
+        exp_alerts:
+          - exp_labels: {severity: ticket, service: worker}
+            exp_annotations:
+              summary: 200 orders waiting to be picked up
+              description: The orders stream has had more than 50 undelivered entries for 1 minute. Workers are not keeping up.
+              runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/worker-not-consuming.md

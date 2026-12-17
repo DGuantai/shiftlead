@@ -1,0 +1,15 @@
+# Alertmanager receives firing alerts from Prometheus, groups them, and
+# delivers them. Locally there is one destination: the webhook stub, which
+# stands in for the Investigator agent until that exists.
+route:
+  receiver: webhook-stub
+  group_by: [alertname]   # one notification per alert type, not per replica
+  group_wait: 10s         # wait a little so related alerts arrive together
+  group_interval: 30s     # how soon to send changes to an existing group
+  repeat_interval: 1h     # re-send a still-firing alert this often
+
+receivers:
+  - name: webhook-stub
+    webhook_configs:
+      - url: http://webhook-stub:8080/alerts
+        send_resolved: true   # also tell us when the alert clears

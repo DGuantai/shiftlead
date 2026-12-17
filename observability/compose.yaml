@@ -1,5 +1,6 @@
-# Local monitoring for Shopfloor: Prometheus collects the /metrics numbers,
-# Grafana graphs them. Runs next to the Shopfloor stack (make up first, then
+# Local monitoring for Shopfloor: Prometheus collects the /metrics numbers and
+# checks alert rules, Alertmanager delivers firing alerts to the webhook stub,
+# Grafana graphs everything. Runs next to the Shopfloor stack (make up first, then
 # make obs-up). Local only: nothing here is deployed to Azure.
 name: shiftlead-obs
 
@@ -20,6 +21,38 @@ services:
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./alertmanager:/etc/alertmanager:ro
+    ports:
+      - "127.0.0.1:9093:9093"
+    networks: [shopfloor]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9093/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Receives alerts from Alertmanager and logs them (stand-in for the agent).
+  # Reuses the python image Shopfloor already builds from, so nothing new to pull.
+  webhook-stub:
+    image: python:3.12-slim
+    command: ["python", "-u", "/app/stub.py"]
+    volumes:
+      - ./webhook-stub:/app:ro
+    networks: [shopfloor]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=2)"]
       interval: 5s
       timeout: 3s
       retries: 10

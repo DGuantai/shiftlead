@@ -1,0 +1,129 @@
+# Shopfloor alert rules. Each alert describes a SYMPTOM a user or operator
+# would notice, never a guessed cause: working out the cause is the
+# investigator's job. Every alert links the runbook a human would open first.
+#
+# Thresholds are tuned for the local stack (2 workers, 256 MiB api limit).
+# Test changes with `make obs-test` before reloading.
+groups:
+  - name: shopfloor-availability
+    rules:
+      - alert: ApiDown
+        # "absent" covers the api container not existing at all (e.g. its
+        # image could not be pulled), when there is no target to report 0.
+        expr: up{job="api"} == 0 or absent(up{job="api"})
+        for: 30s
+        labels:
+          severity: page
+          service: api
+        annotations:
+          summary: The api is not answering /metrics
+          description: Prometheus has not been able to scrape the api for 30 seconds. Users cannot create or read orders.
+          runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/api-5xx-spike.md
+
+      - alert: WorkerReplicasMissing
+        # Expected: 2 healthy worker replicas. "or vector(0)" turns "no
+        # healthy workers at all" into 0 instead of an empty result.
+        expr: (count(up{job="worker"} == 1) or vector(0)) < 2
+        for: 1m
+        labels:
+          severity: page
+          service: worker
+        annotations:
+          summary: "Only {{ $value }} of 2 workers are healthy"
+          description: Fewer worker replicas than expected have been reachable for 1 minute. Orders will queue up.
+          runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/worker-not-consuming.md
+
+      - alert: ServiceRestarting
+        # process_start_time_seconds changes every time a process starts
+        # fresh, so counting changes counts restarts (crashes, OOM kills).
+        expr: changes(process_start_time_seconds{job=~"api|worker"}[10m]) >= 2
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.job }} {{ $labels.instance }} restarted {{ $value }} times in 10 minutes"
+          description: The process keeps starting over. Look at its last log lines before each start and at the container exit code.
+          runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/README.md
+
+  - name: shopfloor-api
+    rules:
+      - alert: ApiHighErrorRate
+        # Only when there is real traffic (> 0.5 req/s), so one failed request
+        # at 3 am does not page anyone.
+        expr: |
+          (
+            sum(rate(http_requests_total{job="api", status=~"5.."}[1m]))
+            /
+            sum(rate(http_requests_total{job="api"}[1m]))
+          ) > 0.05
+          and sum(rate(http_requests_total{job="api"}[1m])) > 0.5
+        for: 1m
+        labels:
+          severity: page
+          service: api
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of api requests are failing"
+          description: More than 5% of api requests returned a 5xx status for 1 minute.
+          runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/api-5xx-spike.md
+
+      - alert: ApiHighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket{job="api", route!~"/healthz|/readyz|/metrics"}[1m]))
+          ) > 1
+          and sum(rate(http_requests_total{job="api"}[1m])) > 0.5
+        for: 2m
+        labels:
+          severity: ticket
+          service: api
+        annotations:
+          summary: "api p95 latency is {{ $value | humanizeDuration }}"
+          description: 95th percentile api latency has been above 1 second for 2 minutes.
+          runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/db-connection-exhaustion.md
+
+      - alert: ApiMemoryNearLimit
+        # 85% of the 256 MiB container limit. Above 100% the kernel kills it.
+        expr: process_resident_memory_bytes{job="api"} > 0.85 * 256 * 1024 * 1024
+        for: 30s
+        labels:
+          severity: page
+          service: api
+        annotations:
+          summary: "api memory is {{ $value | humanize1024 }}B, close to its 256 MiB limit"
+          description: The api process is about to be killed for running out of memory.
+          runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/README.md
+
+  - name: shopfloor-orders
+    rules:
+      - alert: QueueBacklogGrowing
+        # Every worker reports the same queue numbers: max(), not sum().
+        expr: max(queue_lag) > 50
+        for: 1m
+        labels:
+          severity: ticket
+          service: worker
+        annotations:
+          summary: "{{ $value }} orders waiting to be picked up"
+          description: The orders stream has had more than 50 undelivered entries for 1 minute. Workers are not keeping up.
+          runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/worker-not-consuming.md
+
+      - alert: OrdersStuckPending
+        expr: max(orders_pending_oldest_seconds) > 120
+        for: 1m
+        labels:
+          severity: page
+          service: worker
+        annotations:
+          summary: "The oldest pending order has waited {{ $value | humanizeDuration }}"
+          description: An order has been in status 'pending' in Postgres for more than 2 minutes.
+          runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/stuck-pending-orders.md
+
+      - alert: WorkerProcessingFailures
+        expr: sum(rate(orders_failed_total{job="worker"}[2m])) > 0
+        for: 1m
+        labels:
+          severity: ticket
+          service: worker
+        annotations:
+          summary: Workers are failing to process orders
+          description: Order processing attempts have been raising errors for 1 minute (messages stay pending and are retried).
+          runbook_url: https://github.com/DGuantai/shiftlead/blob/main/docs/runbooks/worker-not-consuming.md
