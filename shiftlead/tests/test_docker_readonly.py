@@ -55,11 +55,11 @@ class FakeClient:
         return self._events
 
 
-def event(action: str, name: str, exit_code: str | None = None) -> dict[str, Any]:
+def event(action: str, name: str, exit_code: str | None = None, at: int = NOW) -> dict[str, Any]:
     attributes = {"name": name, SERVICE_LABEL: name.split("-")[1]}
     if exit_code:
         attributes["exitCode"] = exit_code
-    return {"Type": "container", "Action": action, "time": NOW, "Actor": {"Attributes": attributes}}
+    return {"Type": "container", "Action": action, "time": at, "Actor": {"Attributes": attributes}}
 
 
 API_ATTRS = {
@@ -105,7 +105,7 @@ def client() -> FakeClient:
             FakeContainer("billing-db-1", "billing", "db", WORKER_ATTRS, "secret billing data"),
         ],
         events=[
-            event("create", "shopfloor-worker-1"),
+            event("create", "shopfloor-worker-1", at=NOW - 29 * 60),
             *[
                 e
                 for _ in range(30)
@@ -222,3 +222,18 @@ def test_unknown_container_error_is_readable(reader):
     result = call(build_server(reader), "inspect_container", {"name": "nope"})
     assert result.is_error
     assert "Known containers: shopfloor-api-1, shopfloor-worker-1" in result.content[0].text
+
+
+def test_events_say_when_docker_history_is_cut_short(client):
+    # Docker's buffer only reaches back 2 minutes, but we asked for 30.
+    client._events = [event("die", "shopfloor-worker-1", "78", at=NOW - 120)]
+    result = DockerReader(client, "shopfloor").recent_events(30)
+    assert result["history_possibly_truncated"] is True
+    assert "lower bound" in result["note"]
+    assert "restart_count" in result["note"]
+
+
+def test_events_not_truncated_when_history_reaches_the_window_start(reader):
+    result = reader.recent_events(30)  # the fixture's first event is 29 min old
+    assert result["history_possibly_truncated"] is False
+    assert result["note"] is None

@@ -40,6 +40,10 @@ SERVICE_LABEL = "com.docker.compose.service"
 # seconds; they are noise and are dropped.
 INTERESTING_EVENTS = ("create", "start", "restart", "die", "oom", "kill", "stop", "destroy")
 MAX_EVENTS = 50
+# The Docker daemon keeps only its most recent ~256 events in memory. Health checks
+# alone add 3 events per container every few seconds, so on Shopfloor the buffer
+# covers only the last minute or two. Older events are simply gone.
+DOCKER_EVENT_BUFFER = 256
 LOG_SCAN_LINES = 5000  # with a filter, read this many lines, then keep the matches
 
 
@@ -151,6 +155,7 @@ class DockerReader:
         now = datetime.now(UTC)
         since = now - timedelta(minutes=min(since_minutes, MAX_WINDOW_MINUTES))
         events = []
+        oldest_seen: int | None = None
         # With `until`, Docker returns the events in the window and then ends the stream.
         for event in self._client.events(
             since=since,
@@ -158,6 +163,8 @@ class DockerReader:
             decode=True,
             filters={"type": "container", "label": f"{PROJECT_LABEL}={self._project}"},
         ):
+            if oldest_seen is None:
+                oldest_seen = int(event.get("time", 0))
             action = str(event.get("Action", ""))
             if not action.startswith(INTERESTING_EVENTS) and not action.startswith("health_status"):
                 continue
@@ -178,8 +185,23 @@ class DockerReader:
         for e in events:
             per_container = counts.setdefault(str(e["container"]), {})
             per_container[e["action"]] = per_container.get(e["action"], 0) + 1
+        # Say how far back the answer really goes, so missing history is not
+        # mistaken for "nothing happened".
+        covered_from = since
+        if oldest_seen is not None:
+            covered_from = max(since, datetime.fromtimestamp(oldest_seen, UTC))
+        truncated = covered_from - since > timedelta(minutes=1)
         return {
             "window_minutes": min(since_minutes, MAX_WINDOW_MINUTES),
+            "history_covers_from": covered_from.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "history_possibly_truncated": truncated,
+            "note": (
+                f"Docker keeps only its last ~{DOCKER_EVENT_BUFFER} events and the oldest one"
+                " left is from history_covers_from. Earlier events may be missing, so treat"
+                " counts as a lower bound. For totals use restart_count from list_containers."
+                if truncated
+                else None
+            ),
             "counts": counts,
             "events_omitted": max(0, len(events) - MAX_EVENTS),
             "latest_events": events[-MAX_EVENTS:],
@@ -263,9 +285,11 @@ def build_server(reader: DockerReader | None = None) -> MCPServer:
         """Container lifecycle events in the project: start, die (with exit_code), oom,
         kill, restart, health_status changes.
 
-        Returns counts per container and action for the whole window (a crash loop
-        shows as many die/start), plus the latest 50 events, oldest first.
-        Use it to see when something started failing and how often it restarts.
+        Returns counts per container and action (a crash loop shows as many
+        die/start), plus the latest 50 events, oldest first. Docker keeps only a
+        short event history: check history_covers_from and history_possibly_truncated.
+        When true, the counts are a lower bound; restart_count from list_containers
+        is the reliable total.
         """
         with docker_errors():
             return get_reader().recent_events(since_minutes)
