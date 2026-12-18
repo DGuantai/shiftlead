@@ -3,6 +3,10 @@
     "shiftlead-docker": {
       "command": "uv",
       "args": ["run", "--directory", "shiftlead", "python", "-m", "shiftlead.mcp_servers.docker_readonly"]
+    },
+    "shiftlead-obs": {
+      "command": "uv",
+      "args": ["run", "--directory", "shiftlead", "python", "-m", "shiftlead.mcp_servers.observability"]
     }
   }
 }

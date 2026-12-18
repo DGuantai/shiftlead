@@ -1,6 +1,6 @@
 """Start an MCP server the way a real client does (as a subprocess over stdio) and call its tools.
 
-Usage:  make sl-smoke-docker
+Usage:  make sl-smoke-docker   or   make sl-smoke-obs
 It proves the server starts, lists its tools, and answers each one, end to end.
 """
 
@@ -13,6 +13,7 @@ from mcp.client.stdio import StdioServerParameters
 
 SERVERS = {
     "docker": "shiftlead.mcp_servers.docker_readonly",
+    "obs": "shiftlead.mcp_servers.observability",
 }
 
 
@@ -56,11 +57,32 @@ async def smoke_docker() -> None:
         )
 
 
+async def smoke_obs() -> None:
+    params = StdioServerParameters(command=sys.executable, args=["-m", SERVERS["obs"]])
+    async with Client(params) as client:
+        tools = await client.list_tools()
+        print("tools:", ", ".join(t.name for t in tools.tools))
+        _show("get_alerts", await client.call_tool("get_alerts", {}))
+        _show("list_targets", await client.call_tool("list_targets", {}))
+        _show("query_metrics: up", await client.call_tool("query_metrics", {"promql": "up"}))
+        _show(
+            "query_metrics_range: max(queue_lag), last 15 min",
+            await client.call_tool(
+                "query_metrics_range", {"promql": "max(queue_lag)", "minutes": 15}
+            ),
+        )
+        _show(
+            "bad PromQL must come back as a readable error",
+            await client.call_tool("query_metrics", {"promql": "sum(rate(oops[1m]"}),
+        )
+
+
 def main() -> None:
     target = sys.argv[1] if len(sys.argv) > 1 else "docker"
-    if target != "docker":
-        sys.exit(f"unknown server {target!r}; choose from: {', '.join(SERVERS)}")
-    asyncio.run(smoke_docker())
+    runners = {"docker": smoke_docker, "obs": smoke_obs}
+    if target not in runners:
+        sys.exit(f"unknown server {target!r}; choose from: {', '.join(runners)}")
+    asyncio.run(runners[target]())
 
 
 if __name__ == "__main__":

@@ -158,3 +158,10 @@ sl-mcp-docker:   ## Run the docker-readonly MCP server on stdio (an MCP client s
 
 sl-smoke-docker: ## Start docker-readonly like a real client would and call every tool
 	$(SL) python -m shiftlead.mcp_servers.smoke docker
+
+.PHONY: sl-mcp-obs sl-smoke-obs
+sl-mcp-obs:      ## Run the observability MCP server on stdio (an MCP client starts this)
+	$(SL) python -m shiftlead.mcp_servers.observability
+
+sl-smoke-obs:    ## Start the observability server like a real client would and call every tool
+	$(SL) python -m shiftlead.mcp_servers.smoke obs
