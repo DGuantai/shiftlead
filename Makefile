@@ -151,3 +151,10 @@ sl-fmt:       ## Format and autofix Shiftlead code
 
 sl-config:    ## Show the settings Shiftlead would use (secrets masked)
 	$(SL) python -m shiftlead
+
+.PHONY: sl-mcp-docker sl-smoke-docker
+sl-mcp-docker:   ## Run the docker-readonly MCP server on stdio (an MCP client starts this)
+	$(SL) python -m shiftlead.mcp_servers.docker_readonly
+
+sl-smoke-docker: ## Start docker-readonly like a real client would and call every tool
+	$(SL) python -m shiftlead.mcp_servers.smoke docker
